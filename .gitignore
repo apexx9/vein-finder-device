@@ -1,0 +1,73 @@
+# ---------------------------------------------------------------
+# Vein finder - .gitignore
+# ---------------------------------------------------------------
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- Virtual environments ----
+.venv/
+venv/
+env/
+ENV/
+
+# ---- Runtime output (generated on the Pi / PC) ----
+# raw frames saved with --record or the 's' key
+pi/captures/
+# calibration debug images
+pi/calib_debug/
+# tools/test_pipeline.py mosaics
+test_output/
+*.log
+
+# ---- Per-device calibration ----
+# Depends on YOUR camera/projector mounting, so it is not shared.
+# Remove this line if you want to version your calibration.
+pi/calibration.json
+
+# ---- Datasets & training data (large, often licence-restricted) ----
+datasets/
+data/
+*.zip
+*.tar
+*.tar.gz
+
+# ---- Trained models (large binaries) ----
+# Keep the folder, ignore the weights. Use Git LFS if you want to version them.
+pi/models/*.onnx
+pi/models/*.pt
+*.pth
+*.ckpt
+
+# ---- Local config overrides ----
+# Put machine-specific settings in a *.local.json and pass --config
+*.local.json
+
+# ---- Jupyter ----
+.ipynb_checkpoints/
+
+# ---- Editors / IDEs ----
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ---- OS junk ----
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- Secrets ----
+.env
+*.pem
+*.key
