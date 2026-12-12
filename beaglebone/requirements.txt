@@ -1,0 +1,4 @@
+# BeagleBone Black (Debian): only numpy + i2c-tools are needed.
+#   sudo apt install -y python3-numpy i2c-tools
+# OpenCV is NOT required on the BeagleBone (only for --set display.backend=window on a PC).
+numpy

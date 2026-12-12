@@ -1,0 +1,78 @@
+{
+  "camera": {
+    "backend": "picamera2",
+    "_backend_options": "picamera2 | opencv | file | synthetic",
+    "width": 1280,
+    "height": 960,
+    "framerate": 30,
+    "exposure_us": 12000,
+    "analogue_gain": 4.0,
+    "auto_exposure": false,
+    "opencv_index": 0,
+    "file_path": "",
+    "hflip": false,
+    "vflip": false
+  },
+  "leds": {
+    "mode": "gpio",
+    "_mode_options": "gpio (on/off via MOSFET) | hw_pwm (sysfs hardware PWM) | none",
+    "gpio_pin": 18,
+    "pwm_chip": 0,
+    "pwm_channel": 0,
+    "pwm_frequency_hz": 25000,
+    "brightness": 0.8
+  },
+  "processing": {
+    "method": "hessian",
+    "_method_options": "hessian | adaptive | model",
+    "work_width": 640,
+    "work_height": 480,
+    "roi_threshold": "otsu",
+    "roi_erode_px": 15,
+    "flatfield_sigma": 40,
+    "clahe_clip": 3.0,
+    "clahe_tiles": 8,
+    "denoise_sigma": 1.5,
+    "hessian_sigmas": [3.0, 5.0, 8.0],
+    "hessian_beta": 0.5,
+    "hessian_c_frac": 0.5,
+    "adaptive_block": 41,
+    "adaptive_c": 4,
+    "threshold_high_pct": 92.0,
+    "threshold_low_pct": 85.0,
+    "min_component_px": 250,
+    "min_elongation": 2.5,
+    "temporal_alpha": 0.5,
+    "output_dilate_px": 2,
+    "render": "fill",
+    "_render_options": "fill | outline | skeleton | gray",
+    "model_path": "models/vein_unet.onnx",
+    "model_input": 256,
+    "model_threshold": 0.5
+  },
+  "network": {
+    "bbb_host": "10.0.0.2",
+    "port": 5005,
+    "connect_timeout_s": 3.0,
+    "zlib_level": 1
+  },
+  "projector": {
+    "width": 640,
+    "height": 360,
+    "calibration_file": "calibration.json"
+  },
+  "calibration": {
+    "exposure_us": 6000,
+    "analogue_gain": 1.0,
+    "settle_s": 0.6,
+    "average_frames": 4,
+    "grid_cols": 7,
+    "grid_rows": 5,
+    "grid_margin": 50,
+    "dot_radius": 9
+  },
+  "debug": {
+    "http_port": 0,
+    "save_dir": "captures"
+  }
+}

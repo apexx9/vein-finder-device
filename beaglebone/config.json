@@ -1,0 +1,29 @@
+{
+  "listen_host": "0.0.0.0",
+  "port": 5005,
+  "display": {
+    "backend": "fbdev",
+    "_backend_options": "fbdev (DLP2000 via /dev/fb0) | window (OpenCV window, for PC testing) | null",
+    "fb_device": "/dev/fb0",
+    "color_rgb": [0, 255, 0],
+    "_color_note": "green gives the best contrast on skin of all tones; try [0,255,255] or white too",
+    "brightness": 1.0,
+    "invert": false,
+    "_invert_note": "true = light the whole arm and leave veins DARK (VeinViewer style)",
+    "flip_h": false,
+    "flip_v": false,
+    "hide_console_cursor": true
+  },
+  "watchdog_s": 0.5,
+  "_watchdog_note": "blank the projector if no new frame arrives in this time (stale map = misleading)",
+  "dlp": {
+    "init_on_start": true,
+    "i2c_bus": 2,
+    "i2c_addr": "0x1b",
+    "_init_note": "From TI DLPU049 (DLPDLCR2000EVM user's guide) Fig. 8: select parallel RGB input. Verify against your guide revision.",
+    "init_commands": [
+      ["0x0b", "0x00", "0x00", "0x00", "0x00"],
+      ["0x0c", "0x00", "0x00", "0x00", "0x13"]
+    ]
+  }
+}

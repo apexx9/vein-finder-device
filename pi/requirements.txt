@@ -1,0 +1,8 @@
+# On Raspberry Pi OS (Bookworm), prefer the apt packages:
+#   sudo apt install -y python3-picamera2 python3-opencv python3-numpy python3-gpiozero
+# pip equivalents (e.g. in a venv created with --system-site-packages):
+numpy
+opencv-python-headless
+gpiozero
+# optional, faster U-Net inference:
+# onnxruntime

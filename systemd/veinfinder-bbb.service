@@ -1,0 +1,16 @@
+[Unit]
+Description=Vein finder - BeagleBone projector server
+After=network.target
+
+[Service]
+Type=simple
+# root: needs /dev/fb0 and I2C access (or add the user to the video + i2c groups)
+User=root
+WorkingDirectory=/home/debian/veinfinder/beaglebone
+ExecStart=/usr/bin/python3 /home/debian/veinfinder/beaglebone/server.py
+Restart=always
+RestartSec=2
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
