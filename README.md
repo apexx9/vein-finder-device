@@ -1,230 +1,187 @@
-# NIR Vein Finder: Raspberry Pi + BeagleBone Black + DLP LightCrafter Display 2000
+<h1 align="center">Low-Cost Near-Infrared Vein Finder</h1>
 
-A NoIR camera and a 48-LED near-infrared array image the veins. The Raspberry Pi
-enhances and segments the veins, then warps the map into projector coordinates.
-The BeagleBone Black receives the map over Ethernet or Wi-Fi and projects it back
-onto the skin through the TI DLP2000 pico projector.
+<p align="center">
+  <b>Finding veins is harder in patients with darker skin or more body fat, and that means more failed needle attempts.</b><br>
+  A low-cost device that sees veins with near-infrared light and projects a map of them back onto the skin.
+</p>
 
-```
- 48x 850nm LEDs ──► skin ──► [IR long-pass filter] ──► Pi NoIR camera
-                     ▲                                       │ CSI
-                     │ green light                    Raspberry Pi 4/5
-                     │                     capture → ROI → flat-field → CLAHE →
-            DLP2000 projector              Hessian vesselness → temporal filter →
-                     ▲                     hysteresis → cleanup → warp (homography)
-                     │ /dev/fb0 + I2C                        │ TCP :5005 (zlib mask)
-              BeagleBone Black  ◄────────── Ethernet ────────┘
-              decode → colour LUT → framebuffer, watchdog blank
-```
+<p align="center">
+  <img src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/Raspberry%20Pi-4%2F5-C51A4A?logo=raspberrypi&logoColor=white" alt="Raspberry Pi">
+  <img src="https://img.shields.io/badge/BeagleBone-Black-orange" alt="BeagleBone Black">
+  <img src="https://img.shields.io/badge/OpenCV-vision-5C3EE8?logo=opencv&logoColor=white" alt="OpenCV">
+  <img src="https://img.shields.io/badge/status-research%20prototype-yellow" alt="Research prototype">
+  <a href="https://www.linkedin.com/in/aaron-nartey-narwortey/"><img src="https://img.shields.io/badge/LinkedIn-Aaron%20Nartey-0A66C2?logo=linkedin&logoColor=white" alt="LinkedIn"></a>
+</p>
 
-> ⚠️ **This is not a medical device.** It is an educational/research prototype. It
-> has not been validated, it can show veins in the wrong place, and it must not
-> be the only guide for any needle procedure on a person.
+<p align="center">
+  <img src="docs/images/hero.png" alt="Synthetic near-infrared arm image and the vein map detected by the pipeline" width="100%">
+  <br><sub><i>The real pipeline running on a <b>synthetic</b> test image (left), with the vein map it would project shown in green (right).</i></sub>
+</p>
 
----
-
-## 1. Project layout
-
-```
-veinfinder/
-├── common/            shared by both boards
-│   ├── protocol.py    TCP message format (numpy-only decoding)
-│   └── patterns.py    calibration patterns (numpy-only)
-├── pi/                → copy to the Raspberry Pi
-│   ├── main.py        the application
-│   ├── calibrate.py   camera ↔ projector calibration (+ --aim, --verify)
-│   ├── enhance.py     the vein-enhancement pipeline
-│   ├── camera.py      Picamera2 / USB / file / synthetic sources
-│   ├── leds.py        IR LED array control (GPIO or hardware PWM)
-│   ├── calibration.py homography maths
-│   ├── link.py        network client (latest-frame, auto-reconnect)
-│   ├── model.py       optional U-Net (ONNX) inference
-│   ├── synthetic.py   fake NIR arm images for testing
-│   └── config.json    ALL tunable settings
-├── beaglebone/        → copy to the BeagleBone
-│   ├── server.py      receiver + projector driver + watchdog
-│   ├── display.py     /dev/fb0 writer (RGB565/24/32-bit)
-│   ├── dlp.py         DLPC2607 I2C init (auto-detects bus 2/3)
-│   └── config.json
-├── tools/
-│   ├── selftest.py          whole system on one PC, no hardware
-│   ├── test_pipeline.py     tune the pipeline on saved images
-│   ├── make_pseudo_labels.py label your own captures automatically
-│   └── train_unet.py        train a U-Net and export ONNX for the Pi
-└── systemd/           autostart units for both boards
-```
-
-Copy the **whole folder** to both boards, because each one needs `common/`.
+> ⚠️ **Research prototype, not a medical device.** It has not been clinically validated and must not be used to guide needle procedures on people.
 
 ---
 
-## 2. Things to get right (in order of importance)
+## The short version
 
-### 2.1 Optics matter more than code
-| Topic | Recommendation | Why |
+**The problem.** Nurses usually find a vein by looking and feeling. For patients with **darker skin** or **more fat under the skin**, veins are much harder to see, which leads to repeated needle attempts, pain and delays. Commercial vein-viewing devices exist, but they are expensive and rarely available in the clinics that need them most.
+
+**The idea.** Skin is fairly transparent to **near-infrared (NIR) light** at about 850 nm, which is just beyond what our eyes can see. The blood in veins absorbs that light more strongly than the surrounding tissue, and skin pigment (melanin) absorbs much less of it than visible light. So an NIR camera can see veins that the eye cannot. The device:
+
+1. lights the arm with **48 near-infrared LEDs**,
+2. photographs it with an **infrared-sensitive camera**, in which veins appear as faint dark lines,
+3. finds the veins with **image processing** on a Raspberry Pi,
+4. sends the vein map over a network to a **BeagleBone**, which drives a **pico projector** that shines the map back onto the skin in green, exactly over the veins.
+
+**Where it stands.**
+
+| Stage | Result |
+|---|---|
+| Final-year project, KNUST (2025) | ✅ Captured and displayed processed NIR vein images<br>✅ Fixed power-regulation and camera-compatibility problems<br>❌ Projection onto the skin not achieved<br>⚠️ Vein visibility **varied a lot between people**, showing the limits of fixed illumination |
+| Current phase, supported by the **Mastercard Foundation Africa Health Collaborative** | 🔧 Adjustable illumination, camera-to-projector calibration, image streaming and projection, all implemented in this repository<br>✅ The full software system passes an end-to-end test on simulated hardware ([results](#results-so-far))<br>⏳ Not yet tested on real arms |
+
+---
+
+## Contents
+
+1. [How it works](#how-it-works)
+2. [The vein-detection pipeline](#the-vein-detection-pipeline)
+3. [Lining the projection up with the veins](#lining-the-projection-up-with-the-veins)
+4. [Results so far](#results-so-far)
+5. [Try it without any hardware](#try-it-without-any-hardware)
+6. [What's next](#whats-next)
+7. [Team and credits](#team-and-credits)
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    L["48 × 850 nm<br/>NIR LEDs"] -->|light| A(("Arm"))
+    A -->|"reflected NIR<br/>(veins darker)"| C["NoIR camera<br/>+ IR filter"]
+    C --> P["Raspberry Pi<br/>finds veins,<br/>warps map to projector view"]
+    P -->|"Ethernet<br/>compressed vein map"| B["BeagleBone Black<br/>colours + displays"]
+    B --> D["TI DLP2000<br/>pico projector"]
+    D -->|"green vein map"| A
+    P -.->|"brightness control"| L
+```
+
+The work is split between two small computers. The **Raspberry Pi** does all the heavy image processing. The **BeagleBone Black** only receives the finished map and drives the projector. If frames stop arriving, it **blanks the projector within 0.5 s**, so an out-of-date map is never left on the skin.
+
+| Part | Role | Key design choice |
 |---|---|---|
-| Wavelength | **850 nm** LEDs | Deoxygenated haemoglobin absorbs strongly here, and silicon sensors are far more sensitive at 850 nm than at 940 nm. 940 nm also works, but the image is darker and noisier. |
-| Camera filter | **IR long-pass filter, 760–800 nm**, in front of the NoIR lens | This is critical. It blocks room light and also blocks the projector's own green light. Without it the camera sees the projection, which creates a feedback loop. Exposed photographic film, which some hobby builds use, works as a cheap substitute. |
-| Glare | Linear polariser on the LEDs and a second one **crossed at 90°** on the lens | Skin's specular shine hides veins. Crossed polarisers remove the shine and give a large gain in contrast. |
-| Uniform light | Put the 48 LEDs in a **ring around the lens** with a diffuser such as frosted acrylic | Flat-field correction can fix gradual unevenness, but it can't recover clipped hot-spots. |
-| Exposure | Locked; the code disables auto-exposure | Auto-exposure "breathing" makes the projected map flicker. |
-| Stray light | Hood or shroud around the camera, and dim the room | The DLP2000 gives only about 20 lumens, so it is only visible in a dim room. |
+| 48 × 850 nm LEDs | Illuminate the arm | 850 nm: strong absorption in blood, and cameras are far more sensitive there than at 940 nm. Driven through a MOSFET from a separate supply, never from the Pi's pins |
+| Raspberry Pi NoIR camera | See in near-infrared | An IR long-pass filter blocks room light *and* the projector's own green light, which would otherwise create a feedback loop |
+| Raspberry Pi 4/5 | Image processing, calibration | Fixed exposure, because auto-exposure would make the projected map flicker |
+| BeagleBone Black | Projector driver | Needs only `numpy`, no OpenCV |
+| TI DLPDLCR2000EVM | Projects the vein map | About 20 lumens, so it needs a dim room and a fixed arm rest |
 
-### 2.2 LED driver (48 LEDs)
-Typical 850 nm 5 mm LEDs run at about 1.5 V forward voltage and 50–100 mA, so 48 of
-them draw **2.4–4.8 A** if all are in parallel. The Pi cannot supply this.
-
-* Recommended: a **12 V supply, 8 strings of 6 LEDs in series** (6 × 1.5 = 9 V),
-  each string with its own resistor: R = (12 − 9) / 0.05 A ≈ **62 Ω, ½ W**. The total is about 0.4 A.
-  Alternatively use a constant-current LED driver with a PWM/EN pin, which is better.
-* Switch with a logic-level N-MOSFET (AO3400, IRLZ44N): Pi GPIO18 → 100 Ω → gate,
-  plus a 10 kΩ gate-to-GND pull-down. Connect the LED strings between +12 V and the drain.
-  Source to GND, and **join the 12 V GND to the Pi GND**.
-* Dimming: use `leds.mode = "hw_pwm"` (≥ 20 kHz, needs `dtoverlay=pwm` in
-  `/boot/firmware/config.txt`). **Do not use software PWM**, because the rolling shutter turns it into stripes.
-* Eye safety: 850 nm is almost invisible, so your blink reflex won't protect you. Don't look into the array,
-  and keep the irradiance moderate (IEC 62471).
-
-### 2.3 Mechanical geometry (alignment accuracy)
-* The calibration is a **homography**, which is exact for one plane at one distance.
-  Build a **fixed stand and arm rest** so the arm is always at the calibrated distance
-  (about 25–35 cm, set by the projector's focus).
-* Mount the camera and projector **as close together as possible**. Parallax error grows with
-  the baseline and with height changes such as a thick arm or a thin arm.
-* Advanced option: mount them **coaxially** with a *hot mirror* (it reflects IR to the camera
-  and passes visible light from the projector). Both then share one optical axis, and the
-  alignment holds at any distance. This is a standard trick in camera-projector systems.
-
-### 2.4 Latency
-Rough budget: exposure (12 ms) + pipeline (30–50 ms on Pi 4) + Ethernet (<2 ms) +
-BBB decode/blit (5–10 ms) + projector frame (16 ms) ≈ **80–100 ms**. The arm must
-stay still, which is true of all such devices. The code keeps latency bounded:
-* The Pi sends only the **latest** frame and drops stale ones, so latency never builds up in a queue.
-* `TCP_NODELAY` is on, and the mask is zlib-compressed (about 5–20 KB/frame).
-* The BBB **watchdog blanks the projector** if frames stop for 0.5 s.
-
-### 2.5 Why process on the Pi and only display on the BeagleBone
-The BBB has a single 1 GHz Cortex-A8 core. All the heavy work, including the warp, runs on
-the Pi. The BBB only decompresses the mask, applies a colour lookup table and writes the framebuffer. It needs
-only `numpy`, not OpenCV.
+The full wiring, optics and setup guide is in **[docs/SETUP.md](docs/SETUP.md)**.
 
 ---
 
-## 3. Raspberry Pi setup (Pi 4 or 5, Raspberry Pi OS Bookworm)
+## The vein-detection pipeline
 
-```bash
-sudo apt update
-sudo apt install -y python3-picamera2 python3-opencv python3-numpy python3-gpiozero
-# copy the veinfinder folder to /home/pi/veinfinder
-rpicam-hello -t 2000          # check that the camera works (libcamera-hello on older images)
-```
-For NoIR v2 or v3 nothing else is needed. Check that `camera.width/height` is a mode
-your sensor supports (1280×960 works on v2 and v3).
+<p align="center"><img src="docs/images/pipeline.png" alt="Four stages of the pipeline: raw NIR image, lighting-corrected image, vessel detector response, final vein map" width="100%"></p>
 
-**Direct Ethernet link with static IPs** (recommended over Wi-Fi for low jitter):
-```bash
-# Pi
-sudo nmcli con add type ethernet ifname eth0 con-name vein ipv4.method manual ipv4.addresses 10.0.0.1/24
-sudo nmcli con up vein
-```
-For Wi-Fi, put both boards on the same network and set `network.bbb_host` to the BBB's IP.
+In a near-infrared image, veins are only **about 10–20 % darker** than the skin around them, and the LEDs never light the arm evenly. The pipeline (`pi/enhance.py`) turns that faint signal into a clean map:
 
-## 4. BeagleBone Black + DLP2000 setup
+1. **Find the arm** and ignore the background and edges.
+2. **Correct the lighting.** It divides out the uneven LED brightness (flat-field correction), then boosts local contrast (CLAHE).
+3. **Detect tube-shaped dark structures** at several widths using a Hessian "vesselness" filter, the same mathematical idea used to find blood vessels in medical scans ([Frangi et al., 1998](#references)).
+4. **Keep what is clearly a vein.** Hysteresis thresholding keeps faint vein segments only if they connect to strong ones. Small or blob-shaped specks are removed, and smoothing over time stops the map flickering.
 
-1. Flash a recent **official BeagleBoard Debian image**. The DLPDLCR2000EVM's EEPROM
-   makes the BBB load the right cape overlay at boot.
-2. Power the EVM from an external **5 V / 3 A supply on J2**. Powering it only from the
-   BBB is a common cause of the "DLPC2607 not found on I2C" problem.
-3. The DLP uses the LCD pins, which **conflict with HDMI**. If the image stays blank, set
-   `disable_uboot_overlay_video=1` in `/boot/uEnv.txt` and reboot.
-4. Packages and console mode (no desktop drawing over the projection):
-   ```bash
-   sudo apt install -y python3-numpy i2c-tools
-   sudo systemctl set-default multi-user.target     # if a desktop image was installed
-   sudo i2cdetect -y -r 2 ; sudo i2cdetect -y -r 3  # look for 0x1b
-   ```
-5. Static IP `10.0.0.2/24` on eth0 (with `nmcli` as above, or `connmanctl` on older images).
-6. Test the projector by itself:
-   ```bash
-   sudo python3 beaglebone/server.py --test-pattern crosshair
-   ```
-   If nothing is shown, compare `dlp.init_commands` in `beaglebone/config.json` with TI's
-   scripts in `/opt/scripts/device/bone/capes/DLPDLCR2000/` and with the DLPDLCR2000EVM
-   User's Guide (DLPU049) and the DLPC2607 Programmer's Guide (DLPU013).
+An optional **U-Net neural network** (`tools/train_unet.py`) can replace step 3 once enough real NIR images have been collected.
 
-## 5. First run
+---
 
-```bash
-# 0) on any PC: prove that the software works (no hardware needed)
-python3 tools/selftest.py                    # -> SELFTEST PASSED
+## Lining the projection up with the veins
 
-# 1) BeagleBone
-sudo python3 beaglebone/server.py
+The camera and projector look at the arm from slightly different positions, so the map has to be warped before it is projected. During **calibration** (`pi/calibrate.py`), the projector shows a grid of dots on a white card. The camera finds them, and the Pi computes the **homography**, the mathematical mapping between camera pixels and projector pixels. Every frame is then warped with it, so a vein seen at one point by the camera is lit at exactly that point by the projector.
 
-# 2) Pi: focus and aim the projector at the arm-rest height
-python3 pi/calibrate.py --aim
+---
 
-# 3) Pi: calibrate. White card on the arm rest, IR filter REMOVED.
-python3 pi/calibrate.py                      # writes pi/calibration.json
-python3 pi/calibrate.py --verify             # writes pi/calib_debug/verify.png
-#    put the IR filter back
+## Results so far
 
-# 4) Run. Watch the debug view in a browser at http://10.0.0.1:8080/
-python3 pi/main.py --http 8080
-```
-Fine-tune the alignment by editing `"offset": [dx, dy]` (in projector pixels) in `pi/calibration.json`.
+All the numbers below come from **simulation, not real patients**. They show that the software works as designed. Real-arm testing is the next step.
 
-Autostart: copy `systemd/*.service` to `/etc/systemd/system/` on each board, then run
-`sudo systemctl enable --now veinfinder-pi` or `veinfinder-bbb`.
+**End-to-end test** (`tools/selftest.py`). It runs the real Pi code and the real BeagleBone code on one computer. A simulated camera views the projection through a deliberately skewed and mirrored geometry.
 
-## 6. Tuning the image pipeline (`pi/config.json → processing`)
-
-Record real frames first: `python3 pi/main.py --record 10` saves every 10th raw frame to
-`pi/captures/`. Then iterate offline:
-```bash
-python3 tools/test_pipeline.py --images pi/captures --set processing.hessian_sigmas=[2,4,7]
-```
-| Symptom | Change |
+| Check | Result |
 |---|---|
-| Veins too thin or missed | Raise `hessian_sigmas` to match the vein width in pixels (σ ≈ width/3) |
-| Speckle noise | Raise `min_component_px`, `denoise_sigma`; lower `threshold_high_pct` |
-| Fragmented veins | Lower `threshold_low_pct` (hysteresis joins faint parts to strong ones) |
-| False "veins" at the arm edge | Raise `roi_erode_px` |
-| Projection flickers | Lower `temporal_alpha` (more smoothing, but slower to follow motion) |
-| Too slow | `work_width/height` 480×360, fewer sigmas, or `method: "adaptive"` |
-| Want VeinViewer look | BBB `display.invert: true` (lit arm, dark veins) |
-| Lines instead of blobs | `render: "skeleton"` or `"outline"` |
+| Calibration: dots detected | 35 / 35 |
+| Calibration accuracy | mean error 0.06 px, max 0.16 px (projector pixels) |
+| Projected pixels landing on the true veins | **99.9 %** |
+| Frames streamed and displayed | 30 / 30 |
+| Projector blanks when frames stop | ✅ |
 
-Measured on synthetic data (on a 2-core cloud CPU; expect a Pi 4 to be about 1.5× slower): Hessian ≈ 30 ms per
-640×480 frame, precision 1.00, recall 0.97. Adaptive ≈ 10 ms, but with more false positives.
+**Vein detection on synthetic NIR images** (`tools/test_pipeline.py --synthetic 8`, 640 × 480):
 
-## 7. Using a vein dataset (optional U-Net)
-
-The classical Hessian pipeline is the default. It needs no training and is the method most
-published NIR vein finders use. To add deep learning:
-
-1. Collect data. Good candidate public datasets (check the licences; some require a request to the authors):
-   * **Forearm NIR vein segmentation dataset**: 2,016 labelled images from 1,008 subjects
-     (arXiv 2310.18234). This is the closest match to an arm vein finder.
-   * **U-DAVIS** arm venous dataset with masks (Sensors 2022, PMC9553422)
-   * Dorsal-hand vein databases (Wilches-Bernal et al., arXiv 2012.05383; Benha University
-     dataset on IEEE DataPort). These are mostly images without masks, so label them with step 2.
-2. **Your own captures matter most**, because other datasets come from other cameras (domain shift).
-   Label them automatically and then hand-correct the masks:
-   `python3 tools/make_pseudo_labels.py --images pi/captures --out data/mine`
-3. Train on a PC or GPU (needs PyTorch):
-   `python3 tools/train_unet.py --data datasets/forearm --data data/mine --epochs 80`
-4. Copy `pi/models/vein_unet.onnx` to the Pi and set `"method": "model"`. Optionally install
-   `onnxruntime` for speed. In `--preview`, press **m** to switch methods live and compare them.
-
-## 8. Troubleshooting
-
-| Problem | Check |
+| Metric | Result |
 |---|---|
-| `[link] cannot reach 10.0.0.2` | Is the server running? `ping 10.0.0.2`; is the firewall open on port 5005? |
-| Projector shows the splash or a test pattern | DLP init: `dlp.i2c_bus`, `init_commands`, EVM power on J2 |
-| Projected image is mirrored | BBB `display.flip_h` / `flip_v` (calibration handles it automatically too) |
-| Calibration: "corner dot not seen" | IR filter still on? Lower the room light, raise `calibration.exposure_us`, check `pi/calib_debug/*.png` |
-| Map is offset from the veins | Re-calibrate at the arm height. Is the arm at the same distance? Use `offset` |
-| Stripes in the image | LED PWM frequency too low. Use DC, a constant-current driver or hw_pwm at ≥ 20 kHz |
-| Whole arm comes out as "vein" | Exposure too high (clipping). Lower `exposure_us` / `analogue_gain` |
+| Precision (detected pixels that are really vein) | 1.00 |
+| Recall (vein pixels that were found) | 0.96 |
+| F1 score | 0.98 |
+| Processing time | about 31 ms per frame on a 2-core cloud computer (a Pi 4 will be slower) |
+
+Synthetic images are much cleaner than real skin, so **expect lower numbers on real arms**. The final-year prototype already showed that real vein visibility varies widely between people. That is why adjustable illumination is a focus of the current phase.
+
+---
+
+## Try it without any hardware
+
+Requires Python 3.9+ with `numpy` and `opencv-python`.
+
+```bash
+git clone https://github.com/apexx9/vein-finder-device.git
+cd vein-finder-device
+pip install numpy opencv-python
+
+python3 tools/selftest.py                    # whole system on one PC  -> SELFTEST PASSED
+python3 tools/test_pipeline.py --synthetic 8 # vein detection, with accuracy scores
+python3 tools/make_figures.py                # re-create the images in this README
+```
+
+To build the real device, follow **[docs/SETUP.md](docs/SETUP.md)**: LED driver wiring, optics, Raspberry Pi and BeagleBone setup, calibration and tuning.
+
+<details>
+<summary><b>Repository layout</b></summary>
+
+```
+vein-finder-device/
+├── pi/              Raspberry Pi: camera, LEDs, vein pipeline, calibration, network client
+├── beaglebone/      BeagleBone: network server, projector driver, watchdog
+├── common/          shared message protocol and calibration patterns
+├── tools/           self-test, pipeline tuning, auto-labelling, U-Net training, figures
+├── systemd/         auto-start services for both boards
+└── docs/
+    ├── SETUP.md     full build and setup guide
+    └── images/      figures used in this README
+```
+</details>
+
+---
+
+## What's next
+
+- **Real-arm testing.** Collect NIR images from volunteers across a range of skin tones and body types, with ethical approval, and measure detection accuracy against expert-marked veins.
+- **Adaptive illumination.** Close the loop between the camera and the LEDs, so the brightness adjusts automatically to each person's skin and tissue instead of staying fixed. This is the problem the final-year prototype exposed.
+- **Projection on skin.** Complete and evaluate the projected overlay on real arms, including how alignment changes with arm height.
+- **Learning from our own data.** Train the U-Net on images captured by this device, and compare it with the classical pipeline.
+
+---
+
+## Team and credits
+
+This device began as a **final-year project** in the Department of Mechanical Engineering at **Kwame Nkrumah University of Science and Technology (KNUST)**, Ghana: *Designing, Fabricating and Testing of a Vein-Finding Device Addressing Dark-Skinned Individuals and Endomorphs*. Development continues with support from the **Mastercard Foundation Africa Health Collaborative**.
+
+In the final-year project, **I led the hardware**: component selection, power design, the onboard computer and the near-infrared illumination control code. A teammate led the image-processing work. Thanks to the whole project team and our supervisors.
+
+**Author:** Aaron Narwortey Nartey, mechatronics engineer, BSc Mechanical Engineering (KNUST)<br>
+[LinkedIn](https://www.linkedin.com/in/aaron-nartey-narwortey/) · [GitHub](https://github.com/apexx9)
+
+### References
+- Frangi, A. F., Niessen, W. J., Vincken, K. L., Viergever, M. A. "Multiscale vessel enhancement filtering." *MICCAI 1998*, LNCS 1496, pp. 130–137.
+- Texas Instruments, *DLPDLCR2000EVM User's Guide* (DLPU049) and *DLPC2607 Programmer's Guide* (DLPU013).
